@@ -61,7 +61,7 @@ export default function UserStats({ user, comparisonData, resetUser }: UserStats
               alt={`${user.username}'s avatar`}
               width={48}
               height={48}
-              className="rounded-full z-10"
+              className="rounded-full z-10 shrink-0"
             />
             <div className="flex-1 z-10">
               <div className="flex items-center gap-2 mb-1">

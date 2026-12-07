@@ -1,41 +1,60 @@
 import { NextResponse } from "next/server";
-import {getCachedToken, setCachedToken} from "@/lib/accessTokenCache";
+import { getCachedToken, setCachedToken } from "@/lib/accessTokenCache";
 import { getAuthToken } from "@/lib/getAuth";
 
-async function getToken(){
-    const cached = getCachedToken();
-    const now = new Date().getTime();
-    const nowInSecs = Math.round(now/1000);
-    let accessToken, tokenExpiry;
+const USERNAME_REGEX = /^[A-Za-z0-9_\-\[\] ]{1,32}$/;
 
-    // token expired
-    if(nowInSecs > cached.expiresAt){
-        const authTokenQuery = await getAuthToken();
-        accessToken = authTokenQuery.access_token;
-        tokenExpiry = nowInSecs + authTokenQuery.expires_in;
-        setCachedToken(accessToken, tokenExpiry);
-    } else {
-        accessToken = cached.token;
-    }      
-    return accessToken;
+async function getToken() {
+  const cached = getCachedToken();
+  const nowInSecs = Math.floor(Date.now() / 1000);
+
+  // Refresh 30 seconds early to avoid boundary races
+  if (!cached || !cached.token || nowInSecs >= cached.expiresAt - 30) {
+    const authTokenQuery = await getAuthToken();
+    const tokenExpiry = nowInSecs + Number(authTokenQuery.expires_in || 3600);
+    setCachedToken(authTokenQuery.access_token, tokenExpiry);
+    return authTokenQuery.access_token;
+  }
+
+  return cached.token;
 }
 
-export async function POST(req){
-    let data = await req.json();
-    let userToFetch = data.user;
-    const auth_info = await getToken();
+export async function POST(req) {
+  let body;
+  try {
+    body = await req.json();
+  } catch {
+    return NextResponse.json({ error: "Invalid JSON body" }, { status: 400 });
+  }
 
-    // get user data
-    let userResponse = await fetch(`https://osu.ppy.sh/api/v2/users/@${userToFetch}/osu`, {
+  const rawUser = typeof body?.user === "string" ? body.user.trim() : "";
+  if (!USERNAME_REGEX.test(rawUser)) {
+    return NextResponse.json({ error: "Invalid username" }, { status: 400 });
+  }
+
+  try {
+    const token = await getToken();
+    const encodedUser = encodeURIComponent(rawUser);
+
+    const userResponse = await fetch(
+      `https://osu.ppy.sh/api/v2/users/@${encodedUser}/osu`,
+      {
         method: "GET",
         headers: {
-            "Authorization": `Bearer ${auth_info}`,
-            "Content-Type": "application/json",
-            "Accept": "application/json",
+          Authorization: `Bearer ${token}`,
+          Accept: "application/json",
         },
-    })
+        cache: "no-store",
+      }
+    );
 
-    let userData = await userResponse.json();
-
-    return NextResponse.json(userData);
+    const userData = await userResponse.json();
+    return NextResponse.json(userData, { status: userResponse.status });
+  } catch (err) {
+    console.error("Error fetching osu! user:", err);
+    return NextResponse.json(
+      { error: "Failed to fetch user data" },
+      { status: 500 }
+    );
+  }
 }
